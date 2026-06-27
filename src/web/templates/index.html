@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI 小说转剧本工具</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<!-- ============================================================ -->
+<!-- 首页过渡层 -->
+<!-- ============================================================ -->
+<div id="splash" class="splash">
+  <div class="splash-content" onclick="enterApp()">
+    <h1 class="splash-title">AI 小说转剧本工具</h1>
+    <p class="splash-sub">上传小说 · 一键生成结构化 YAML 剧本</p>
+    <p class="splash-hint">轻触任意位置进入</p>
+  </div>
+</div>
+
+<!-- ============================================================ -->
+<!-- 工具操作页（初始隐藏） -->
+<!-- ============================================================ -->
+<div id="app" class="app-hidden">
+
+  <!-- 放射光底层装饰 -->
+  <div class="splash-bg-glow"></div>
+
+  <!-- 顶栏 -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <h1 class="logo" onclick="backToHome()">AI 小说转剧本</h1>
+      <span class="topbar-ver">v0.1</span>
+    </div>
+  </header>
+
+  <!-- 双栏主体 -->
+  <div class="main-container">
+  <div class="main-layout">
+
+    <!-- ========== 左侧栏 ========== -->
+    <aside class="sidebar">
+
+      <!-- 文件上传卡片 -->
+      <div class="card upload-card">
+        <div class="card-head">文件上传</div>
+        <div class="upload-zone" id="main-upload-zone" onclick="document.getElementById('main-file').click()">
+          <input type="file" id="main-file" accept=".txt,.md" onchange="onFileSelected()">
+          <div class="zone-inner">
+            <div class="zone-icon">+</div>
+            <div id="zone-text">点击或拖拽上传小说</div>
+            <div class="zone-hint">支持 .txt / .md</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 文件信息卡片 -->
+      <div class="card stats-card" id="file-stats-card" style="display:none">
+        <div class="card-head">文件统计</div>
+        <div class="mini-stats" id="file-stats"></div>
+        <div class="info-row" id="format-row" style="display:none">
+          <span class="info-label">章节格式</span>
+          <code id="info-format"></code>
+        </div>
+        <div class="info-row" id="strategy-row" style="display:none">
+          <span class="info-label">处理策略</span>
+          <span id="info-strategy"></span>
+        </div>
+      </div>
+
+      <!-- AI 配置卡片 -->
+      <div class="card config-card">
+        <div class="card-head">AI 配置</div>
+        <div class="field">
+          <label>提供商</label>
+          <select id="cfg-provider">
+            <option value="deepseek">DeepSeek</option>
+            <option value="anthropic">Anthropic Claude</option>
+            <option value="openai">OpenAI</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>模型</label>
+          <input id="cfg-model" value="deepseek-chat" placeholder="deepseek-chat">
+        </div>
+        <div class="field">
+          <label>API Key</label>
+          <input id="cfg-apikey" type="password" placeholder="留空从环境变量读取">
+        </div>
+        <div class="field">
+          <label>幕结构</label>
+          <select id="cfg-act">
+            <option value="三幕">三幕</option>
+            <option value="四幕">四幕</option>
+            <option value="五幕">五幕</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>剧本标题</label>
+          <input id="cfg-title" placeholder="留空取文件名">
+        </div>
+        <div class="field">
+          <label>原著作者</label>
+          <input id="cfg-author" placeholder="未知作者">
+        </div>
+      </div>
+
+    </aside>
+
+    <!-- ========== 右侧栏 ========== -->
+    <section class="main-panel">
+
+      <!-- 功能标签 -->
+      <nav class="tabs">
+        <button class="tab active" onclick="switchTab('analyze')">分析</button>
+        <button class="tab" onclick="switchTab('convert')">转换</button>
+        <button class="tab" onclick="switchTab('validate')">校验</button>
+      </nav>
+
+      <!-- 操作按钮 -->
+      <div class="action-bar">
+        <button class="btn-accent" id="btn-analyze" onclick="runAnalyze()">开始分析</button>
+        <button class="btn-accent" id="btn-convert" onclick="runConvert()" style="display:none">开始转换</button>
+        <button class="btn-outline" id="btn-validate-upload" onclick="document.getElementById('validate-file-input').click()" style="display:none">上传 YAML 校验</button>
+        <input type="file" id="validate-file-input" accept=".yaml,.yml" onchange="runValidate()" style="display:none">
+      </div>
+
+      <!-- 结果面板 -->
+      <div class="result-panel" id="result-panel">
+        <div class="empty-state" id="empty-state">
+          <div class="empty-icon">&#9678;</div>
+          <div>上传文件后开始</div>
+        </div>
+        <div id="result-content" style="display:none"></div>
+      </div>
+
+    </section>
+
+  </div>
+  </div><!-- /main-container -->
+</div>
+
+<script>
+// ============================================================
+// 返回首页
+// ============================================================
+function backToHome() {
+  const splash = document.getElementById('splash');
+  const app = document.getElementById('app');
+  splash.style.display = '';
+  splash.querySelector('.splash-content').classList.remove('splash-exit');
+  app.classList.add('app-hidden');
+  app.classList.remove('app-enter');
+}
+
+// ============================================================
+// 首页 → 操作页 过渡动画
+// ============================================================
+function enterApp() {
+  const splash = document.getElementById('splash');
+  const content = splash.querySelector('.splash-content');
+  const app = document.getElementById('app');
+
+  content.classList.add('splash-exit');
+
+  setTimeout(() => {
+    splash.style.display = 'none';
+    app.classList.remove('app-hidden');
+    app.classList.add('app-enter');
+  }, 600);
+}
+
+// ============================================================
+// Tab 切换
+// ============================================================
+function switchTab(name) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  event.target.classList.add('active');
+  // 显示对应按钮
+  document.getElementById('btn-analyze').style.display = name === 'analyze' ? '' : 'none';
+  document.getElementById('btn-convert').style.display = name === 'convert' ? '' : 'none';
+  document.getElementById('btn-validate-upload').style.display = name === 'validate' ? '' : 'none';
+  // 清空结果
+  document.getElementById('result-content').style.display = 'none';
+  document.getElementById('empty-state').style.display = '';
+}
+
+// ============================================================
+// 文件选择
+// ============================================================
+let selectedFile = null;
+function onFileSelected() {
+  const input = document.getElementById('main-file');
+  if (input.files.length) {
+    selectedFile = input.files[0];
+    document.getElementById('zone-text').textContent = selectedFile.name;
+    // 自动分析
+    runAnalyze();
+  }
+}
+
+// ============================================================
+// 分析
+// ============================================================
+async function runAnalyze() {
+  if (!selectedFile) { alert('请先上传小说文件'); return; }
+  switchTab('analyze');
+  showResultLoading();
+
+  const fd = new FormData(); fd.append('file', selectedFile);
+  const res = await fetch('/api/analyze', { method:'POST', body:fd }); const d = await res.json();
+
+  // 更新左侧统计卡片
+  document.getElementById('file-stats-card').style.display = '';
+  document.getElementById('file-stats').innerHTML =
+    stat('总字符', d.char_count) + stat('Token', d.token_estimate) +
+    stat('章数', d.total_chapters) + stat('对白', d.dialogue_count);
+
+  document.getElementById('format-row').style.display = d.detected_format ? '' : 'none';
+  document.getElementById('info-format').textContent = d.detected_format;
+  document.getElementById('strategy-row').style.display = '';
+  document.getElementById('info-strategy').textContent = d.strategy + ' (' + d.segments + ' 段)';
+
+  // 右侧结果
+  let html = '';
+  if (d.chapters.length) {
+    html += '<table><thead><tr><th>#</th><th>类型</th><th>标题</th><th>字符</th><th>Token</th></tr></thead><tbody>';
+    d.chapters.forEach(c => { html += '<tr><td>'+c.index+'</td><td><span class="badge">'+c.type+'</span></td><td>'+esc(c.title)+'</td><td>'+c.char_count.toLocaleString()+'</td><td>'+c.token_estimate.toLocaleString()+'</td></tr>'; });
+    html += '</tbody></table>';
+  }
+  if (d.warnings.length) {
+    html += '<div class="warn-box">';
+    d.warnings.forEach(w => { html += '<div class="warn-line">[WARN] ' + esc(w) + '</div>'; });
+    html += '</div>';
+  }
+  showResult(html);
+}
+
+// ============================================================
+// 转换
+// ============================================================
+async function runConvert() {
+  if (!selectedFile) { alert('请先上传小说文件'); return; }
+  switchTab('convert');
+  showResultLoading();
+
+  const fd = new FormData(); fd.append('file', selectedFile);
+  fd.append('provider', document.getElementById('cfg-provider').value);
+  fd.append('model', document.getElementById('cfg-model').value);
+  fd.append('api_key', document.getElementById('cfg-apikey').value);
+  fd.append('act_structure', document.getElementById('cfg-act').value);
+  fd.append('title', document.getElementById('cfg-title').value);
+  fd.append('author', document.getElementById('cfg-author').value);
+
+  const res = await fetch('/api/convert', { method:'POST', body:fd }); const d = await res.json();
+
+  let html = '<div class="stats-row">' +
+    stat('角色', d.stats.character_count) + stat('幕数', d.stats.act_count) +
+    stat('场次', d.stats.scene_count) + stat('节拍', d.stats.beat_count) + '</div>';
+
+  if (d.stats.beat_distribution) {
+    html += '<div class="beat-bars">';
+    const colors = {narration:'#818cf8', dialogue:'#34d399', action:'#fbbf24', transition:'#a78bfa'};
+    const max = Math.max(...Object.values(d.stats.beat_distribution)) || 1;
+    for (const [k,v] of Object.entries(d.stats.beat_distribution)) {
+      html += '<div class="beat-bar"><span class="beat-label">'+k+'</span><div class="bar"><div class="fill" style="width:'+(v/max*100)+'%;background:'+(colors[k]||'#999')+'"></div></div><span class="beat-count">'+v+'</span></div>';
+    }
+    html += '</div>';
+  }
+
+  // 角色
+  if (d.characters.length) {
+    html += '<h3>角色表 ('+d.characters.length+')</h3><div class="char-grid">';
+    d.characters.forEach(c => {
+      html += '<div class="char-chip"><b>'+esc(c.name)+'</b><span class="badge-sm">'+(c.archetype||'')+'</span></div>';
+    });
+    html += '</div>';
+  }
+
+  // 校验
+  const v = d.validation;
+  html += '<h3>校验 <span class="'+(v.is_valid?'pass':'fail')+'">'+v.summary+'</span></h3>';
+  (v.errors||[]).forEach(e => { html += '<div class="issue error">[ERROR] '+e.rule+': '+esc(e.message)+' <small>'+e.location+'</small></div>'; });
+  (v.warnings||[]).forEach(w => { html += '<div class="issue warn">[WARN] '+w.rule+': '+esc(w.message)+' <small>'+w.location+'</small></div>'; });
+
+  if (d.has_yaml) {
+    html += '<a class="btn-accent" style="display:inline-block;text-decoration:none;margin-top:16px" href="/api/download?path='+encodeURIComponent(d.yaml_path)+'" download>下载 YAML 剧本</a>';
+  }
+
+  showResult(html);
+}
+
+// ============================================================
+// 校验
+// ============================================================
+async function runValidate() {
+  const input = document.getElementById('validate-file-input');
+  if (!input.files.length) return;
+  switchTab('validate');
+  showResultLoading();
+
+  const fd = new FormData(); fd.append('file', input.files[0]);
+  const res = await fetch('/api/validate', { method:'POST', body:fd }); const d = await res.json();
+
+  let html = '<div class="result-banner '+((d.errors||[]).length?'banner-fail':'banner-pass')+'">'+d.summary+'</div>';
+
+  if (d.stats) {
+    html += '<div class="stats-row">' +
+      stat('角色', d.stats.character_count) + stat('场次', d.stats.scene_count) + stat('节拍', d.stats.beat_count) + '</div>';
+  }
+  (d.errors||[]).forEach(e => { html += '<div class="issue error">[ERROR] '+e.rule+': '+esc(e.message)+'</div>'; });
+  (d.warnings||[]).forEach(w => { html += '<div class="issue warn">[WARN] '+w.rule+': '+esc(w.message)+'</div>'; });
+
+  showResult(html);
+}
+
+// ============================================================
+// 工具函数
+// ============================================================
+function showResultLoading() {
+  document.getElementById('empty-state').style.display = 'none';
+  document.getElementById('result-content').style.display = '';
+  document.getElementById('result-content').innerHTML = '<div class="loading">处理中...</div>';
+}
+function showResult(html) {
+  document.getElementById('result-content').innerHTML = html;
+}
+function stat(label, value) {
+  return '<div class="stat-item"><div class="stat-num">'+(value||0).toLocaleString()+'</div><div class="stat-label">'+label+'</div></div>';
+}
+function esc(s) { const d = document.createElement('div'); d.textContent = s||''; return d.innerHTML; }
+
+// ============================================================
+// 拖拽
+// ============================================================
+const zone = document.getElementById('main-upload-zone');
+zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('drag-over'); });
+zone.addEventListener('dragleave', () => { zone.classList.remove('drag-over'); });
+zone.addEventListener('drop', e => {
+  e.preventDefault(); zone.classList.remove('drag-over');
+  if (e.dataTransfer.files.length) {
+    const input = document.getElementById('main-file');
+    input.files = e.dataTransfer.files;
+    input.dispatchEvent(new Event('change'));
+  }
+});
+</script>
+</body>
+</html>

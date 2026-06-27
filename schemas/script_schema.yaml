@@ -1,0 +1,226 @@
+# JSON Schema for Script YAML Validation
+# 用于校验生成的剧本 YAML 结构
+# 使用方式: python -m jsonschema -i 剧本.yaml schemas/script_schema.yaml
+
+$schema: "https://json-schema.org/draft/2020-12/schema"
+$id: "https://ai-novel-to-script.dev/schemas/script.schema.yaml"
+title: "剧本 Script"
+description: "AI 小说转剧本工具 — 剧本 YAML Schema 定义"
+
+type: object
+required: [meta, characters, structure]
+properties:
+
+  meta:
+    type: object
+    required: [title, source_title, source_author, script_version, generated_by]
+    properties:
+      title:
+        type: string
+        description: "剧本标题"
+      source_title:
+        type: string
+        description: "原小说标题"
+      source_author:
+        type: string
+        description: "原著作者"
+      script_version:
+        type: string
+        pattern: '^\d+\.\d+\.\d+$'
+        description: "语义化版本号"
+      generated_by:
+        type: object
+        required: [tool, tool_version, model]
+        properties:
+          tool:
+            type: string
+          tool_version:
+            type: string
+          model:
+            type: string
+          generated_at:
+            type: string
+            format: date-time
+      estimated_pages:
+        type: integer
+        minimum: 1
+      genre:
+        type: array
+        items:
+          type: string
+      logline:
+        type: string
+
+  characters:
+    type: array
+    items:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          pattern: '^char_\d{3,}$'
+        name:
+          type: string
+        aliases:
+          type: array
+          items:
+            type: string
+        description:
+          type: string
+        archetype:
+          type: string
+          enum:
+            - "英雄" - "导师" - "边界守卫" - "信使" - "变形者"
+            - "阴影" - "恶作剧者" - "爱人" - "普通人" - "探索者"
+            - "叛逆者" - "创造者" - "统治者" - "照顾者" - "天真者"
+            - "智者" - "小丑"
+        gender:
+          type: string
+          enum: ["男", "女", "其他"]
+        age_range:
+          type: string
+        first_appearance:
+          type: string
+        relationships:
+          type: array
+          items:
+            type: object
+            required: [target, type]
+            properties:
+              target:
+                type: string
+                pattern: '^char_\d{3,}$'
+              type:
+                type: string
+                enum:
+                  - "亲属" - "恋人" - "朋友" - "对手" - "盟友"
+                  - "师徒" - "上下级" - "仇敌" - "导师"
+              description:
+                type: string
+
+  structure:
+    type: object
+    required: [acts]
+    properties:
+      acts:
+        type: array
+        minItems: 1
+        items:
+          type: object
+          required: [act_number, chapters]
+          properties:
+            act_number:
+              type: integer
+              minimum: 1
+            act_title:
+              type: string
+            chapters:
+              type: array
+              minItems: 1
+              items:
+                type: object
+                required: [chapter_number, scenes]
+                properties:
+                  chapter_number:
+                    type: integer
+                    minimum: 1
+                  source_chapter:
+                    type: integer
+                  chapter_title:
+                    type: string
+                  scenes:
+                    type: array
+                    minItems: 1
+                    items:
+                      type: object
+                      required: [scene_id, heading, setting, beats]
+                      properties:
+                        scene_id:
+                          type: string
+                          pattern: '^ch\d+_s\d+$'
+                        heading:
+                          type: object
+                          required: [location, location_type]
+                          properties:
+                            location:
+                              type: string
+                            location_type:
+                              type: string
+                              enum: ["int", "ext", "int/ext"]
+                            time:
+                              type: string
+                            time_of_day:
+                              type: string
+                              enum:
+                                - "dawn" - "morning" - "noon"
+                                - "afternoon" - "evening" - "night" - "midnight"
+                            time_label:
+                              type: string
+                        setting:
+                          type: string
+                          minLength: 10
+                        characters_present:
+                          type: array
+                          items:
+                            type: string
+                            pattern: '^char_\d{3,}$'
+                        beats:
+                          type: array
+                          minItems: 1
+                          items:
+                            type: object
+                            required: [type, content]
+                            properties:
+                              type:
+                                type: string
+                                enum: ["narration", "dialogue", "action", "transition"]
+                              character:
+                                type: string
+                              content:
+                                type: string
+                              parenthetical:
+                                type: string
+                              emotion:
+                                type: string
+                              simultaneous_action:
+                                type: string
+                              transition_type:
+                                type: string
+                                enum:
+                                  - "cut" - "dissolve" - "fade_in"
+                                  - "fade_out" - "wipe" - "smash_cut" - "match_cut"
+                            # 条件校验：dialogue/action 必须有 character
+                            if:
+                              properties:
+                                type:
+                                  enum: ["dialogue", "action"]
+                            then:
+                              required: [character]
+                        notes:
+                          type: array
+                          items:
+                            type: object
+                            required: [type, content]
+                            properties:
+                              type:
+                                type: string
+                                enum:
+                                  - "reminder" - "suggestion" - "question"
+                                  - "adaptation_note" - "fixme"
+                              content:
+                                type: string
+
+  notes:
+    type: array
+    items:
+      type: object
+      required: [type, content]
+      properties:
+        type:
+          type: string
+          enum:
+            - "reminder" - "suggestion" - "question"
+            - "adaptation_note" - "fixme"
+        content:
+          type: string
