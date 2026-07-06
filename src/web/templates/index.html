@@ -1,18 +1,22 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AI 小说转剧本工具</title>
 <link rel="stylesheet" href="/static/style.css">
+<script src="/static/gsap.min.js"></script>
 </head>
 <body>
 
 <!-- ============================================================ -->
 <!-- 首页过渡层 -->
 <!-- ============================================================ -->
-<div id="splash" class="splash">
-  <div class="splash-content" onclick="enterApp()">
+<div id="splash" class="splash" onclick="enterApp()">
+  <canvas id="splash-particles" class="particle-canvas" aria-hidden="true"></canvas>
+  <div class="light-beam beam-a"></div>
+  <div class="light-beam beam-b"></div>
+  <div class="splash-content">
     <h1 class="splash-title">AI 小说转剧本工具</h1>
     <p class="splash-sub">上传小说 · 一键生成结构化 YAML 剧本</p>
     <p class="splash-hint">轻触任意位置进入</p>
@@ -26,6 +30,9 @@
 
   <!-- 放射光底层装饰 -->
   <div class="splash-bg-glow"></div>
+  <canvas id="app-particles" class="particle-canvas app-particle-canvas" aria-hidden="true"></canvas>
+  <div class="ambient-line line-a"></div>
+  <div class="ambient-line line-b"></div>
 
   <!-- 顶栏 -->
   <header class="topbar">
@@ -113,24 +120,35 @@
 
       <!-- 功能标签 -->
       <nav class="tabs">
-        <button class="tab active" onclick="switchTab('analyze')">分析</button>
-        <button class="tab" onclick="switchTab('convert')">转换</button>
-        <button class="tab" onclick="switchTab('validate')">校验</button>
+        <button class="tab active" data-tab="analyze" onclick="switchTab('analyze')">分析</button>
+        <button class="tab" data-tab="convert" onclick="switchTab('convert')">转换</button>
+        <button class="tab" data-tab="validate" onclick="switchTab('validate')">校验</button>
       </nav>
 
       <!-- 操作按钮 -->
       <div class="action-bar">
         <button class="btn-accent" id="btn-analyze" onclick="runAnalyze()">开始分析</button>
-        <button class="btn-accent" id="btn-convert" onclick="runConvert()" style="display:none">开始转换</button>
-        <button class="btn-outline" id="btn-validate-upload" onclick="document.getElementById('validate-file-input').click()" style="display:none">上传 YAML 校验</button>
+        <button class="btn-accent" id="btn-convert" onclick="runConvert()" style="display:none">启动 Agent</button>
+        <button class="btn-outline" id="btn-validate-upload" onclick="openValidatePicker()" style="display:none">上传 YAML 校验</button>
         <input type="file" id="validate-file-input" accept=".yaml,.yml" onchange="runValidate()" style="display:none">
       </div>
 
       <!-- 结果面板 -->
       <div class="result-panel" id="result-panel">
         <div class="empty-state" id="empty-state">
-          <div class="empty-icon">&#9678;</div>
-          <div>上传文件后开始</div>
+          <div class="agent-empty">
+            <div class="agent-empty-head">
+              <span class="agent-kicker">AGENT WORKBENCH</span>
+              <h2>小说改编 Agent 工作台</h2>
+              <p>上传小说后，Agent 会先规划任务，再按步骤分析、抽取角色、生成剧本、校验并输出 artifacts。</p>
+            </div>
+            <div class="agent-empty-grid">
+              <div><span>01</span><b>Plan</b><small>生成执行计划与步骤</small></div>
+              <div><span>02</span><b>Observe</b><small>实时查看进度和日志</small></div>
+              <div><span>03</span><b>Artifacts</b><small>保存中间产物和校验报告</small></div>
+              <div><span>04</span><b>Revise</b><small>提交修订意见或确认继续</small></div>
+            </div>
+          </div>
         </div>
         <div id="result-content" style="display:none"></div>
       </div>
@@ -142,6 +160,128 @@
 </div>
 
 <script>
+const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function runIntroMotion(scope = document) {
+  if (!window.gsap || prefersReducedMotion) return;
+  gsap.fromTo(scope.querySelectorAll('.card, .tabs, .action-bar, .result-panel'),
+    { opacity: 0, y: 18, filter: 'blur(8px)' },
+    { opacity: 1, y: 0, filter: 'blur(0px)', duration: .7, ease: 'power3.out', stagger: .06 }
+  );
+}
+
+function pulseActiveButton() {
+  if (!window.gsap || prefersReducedMotion) return;
+  gsap.fromTo('.btn-accent:not([style*="display: none"])',
+    { boxShadow: '0 0 0 rgba(129,140,248,0)' },
+    { boxShadow: '0 0 28px rgba(56,189,248,.35)', duration: .7, yoyo: true, repeat: 1, ease: 'sine.inOut' }
+  );
+}
+
+function wireHoverMotion() {
+  if (!window.gsap || prefersReducedMotion) return;
+  document.querySelectorAll('.card, .upload-zone, .btn-accent, .btn-outline, .tab').forEach(el => {
+    el.addEventListener('mouseenter', () => gsap.to(el, { y: -2, duration: .22, ease: 'power2.out' }));
+    el.addEventListener('mouseleave', () => gsap.to(el, { y: 0, duration: .28, ease: 'power2.out' }));
+  });
+}
+
+function createParticleField(canvasId, options = {}) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas || prefersReducedMotion) return null;
+  const ctx = canvas.getContext('2d');
+  const particles = [];
+  const mouse = { x: -9999, y: -9999 };
+  const cfg = {
+    count: options.count || 90,
+    maxDistance: options.maxDistance || 150,
+    speed: options.speed || .22,
+    color: options.color || '92, 225, 255',
+    alpha: options.alpha || .7,
+  };
+  let width = 0;
+  let height = 0;
+  let raf = 0;
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    width = canvas.clientWidth || window.innerWidth;
+    height = canvas.clientHeight || window.innerHeight;
+    canvas.width = Math.floor(width * dpr);
+    canvas.height = Math.floor(height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    while (particles.length < cfg.count) particles.push(makeParticle());
+  }
+
+  function makeParticle() {
+    const angle = Math.random() * Math.PI * 2;
+    return {
+      x: Math.random() * width,
+      y: Math.random() * height,
+      vx: Math.cos(angle) * cfg.speed * (.4 + Math.random()),
+      vy: Math.sin(angle) * cfg.speed * (.4 + Math.random()),
+      r: .7 + Math.random() * 1.8,
+      twinkle: Math.random() * Math.PI * 2,
+    };
+  }
+
+  function drawLine(a, b, opacity) {
+    ctx.strokeStyle = `rgba(${cfg.color}, ${opacity})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  }
+
+  function tick() {
+    ctx.clearRect(0, 0, width, height);
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      p.twinkle += .018;
+      if (p.x < -20) p.x = width + 20;
+      if (p.x > width + 20) p.x = -20;
+      if (p.y < -20) p.y = height + 20;
+      if (p.y > height + 20) p.y = -20;
+
+      const glow = .35 + Math.sin(p.twinkle) * .25;
+      ctx.fillStyle = `rgba(${cfg.color}, ${Math.max(.12, glow) * cfg.alpha})`;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+
+      for (let j = i + 1; j < particles.length; j++) {
+        const q = particles[j];
+        const dx = p.x - q.x;
+        const dy = p.y - q.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < cfg.maxDistance) drawLine(p, q, (1 - dist / cfg.maxDistance) * .16 * cfg.alpha);
+      }
+
+      const md = Math.hypot(p.x - mouse.x, p.y - mouse.y);
+      if (md < cfg.maxDistance * 1.15) drawLine(p, mouse, (1 - md / (cfg.maxDistance * 1.15)) * .35);
+    }
+    raf = requestAnimationFrame(tick);
+  }
+
+  window.addEventListener('pointermove', e => {
+    const rect = canvas.getBoundingClientRect();
+    mouse.x = e.clientX - rect.left;
+    mouse.y = e.clientY - rect.top;
+  });
+  window.addEventListener('pointerleave', () => { mouse.x = -9999; mouse.y = -9999; });
+  window.addEventListener('resize', resize);
+  resize();
+  tick();
+  return () => cancelAnimationFrame(raf);
+}
+
+createParticleField('splash-particles', { count: 120, maxDistance: 170, speed: .18, color: '125, 249, 255', alpha: .85 });
+createParticleField('app-particles', { count: 70, maxDistance: 135, speed: .15, color: '129, 140, 248', alpha: .45 });
+wireHoverMotion();
+
 // ============================================================
 // 返回首页
 // ============================================================
@@ -152,6 +292,13 @@ function backToHome() {
   splash.querySelector('.splash-content').classList.remove('splash-exit');
   app.classList.add('app-hidden');
   app.classList.remove('app-enter');
+  if (window.gsap && !prefersReducedMotion) {
+    gsap.set('#splash-particles', { opacity: 1 });
+    gsap.fromTo('.splash-content',
+      { opacity: 0, scale: .96, filter: 'blur(8px)' },
+      { opacity: 1, scale: 1, filter: 'blur(0px)', duration: .6, ease: 'power3.out' }
+    );
+  }
 }
 
 // ============================================================
@@ -162,13 +309,19 @@ function enterApp() {
   const content = splash.querySelector('.splash-content');
   const app = document.getElementById('app');
 
-  content.classList.add('splash-exit');
+  if (window.gsap && !prefersReducedMotion) {
+    gsap.to(content, { scale: 1.08, opacity: 0, filter: 'blur(10px)', duration: .55, ease: 'power3.inOut' });
+    gsap.to('#splash-particles', { opacity: 0, duration: .55, ease: 'sine.out' });
+  } else {
+    content.classList.add('splash-exit');
+  }
 
   setTimeout(() => {
     splash.style.display = 'none';
     app.classList.remove('app-hidden');
     app.classList.add('app-enter');
-  }, 600);
+    runIntroMotion(app);
+  }, 560);
 }
 
 // ============================================================
@@ -176,7 +329,8 @@ function enterApp() {
 // ============================================================
 function switchTab(name) {
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-  event.target.classList.add('active');
+  const activeTab = document.querySelector('.tab[data-tab="' + name + '"]');
+  if (activeTab) activeTab.classList.add('active');
   // 显示对应按钮
   document.getElementById('btn-analyze').style.display = name === 'analyze' ? '' : 'none';
   document.getElementById('btn-convert').style.display = name === 'convert' ? '' : 'none';
@@ -184,6 +338,7 @@ function switchTab(name) {
   // 清空结果
   document.getElementById('result-content').style.display = 'none';
   document.getElementById('empty-state').style.display = '';
+  pulseActiveButton();
 }
 
 // ============================================================
@@ -243,7 +398,7 @@ async function runAnalyze() {
 async function runConvert() {
   if (!selectedFile) { alert('请先上传小说文件'); return; }
   switchTab('convert');
-  showResultLoading();
+  showAgentJobShell();
 
   const fd = new FormData(); fd.append('file', selectedFile);
   fd.append('provider', document.getElementById('cfg-provider').value);
@@ -253,8 +408,139 @@ async function runConvert() {
   fd.append('title', document.getElementById('cfg-title').value);
   fd.append('author', document.getElementById('cfg-author').value);
 
-  const res = await fetch('/api/convert', { method:'POST', body:fd }); const d = await res.json();
+  const res = await fetch('/api/jobs', { method:'POST', body:fd });
+  const job = await res.json();
+  if (!job.job_id) {
+    showResult('<div class="issue error">Agent 任务创建失败：'+esc(job.error || 'unknown error')+'</div>');
+    return;
+  }
+  renderAgentPlan(job.plan);
+  attachAgentStream(job.job_id);
+}
 
+function showAgentJobShell() {
+  document.getElementById('empty-state').style.display = 'none';
+  document.getElementById('result-content').style.display = '';
+  document.getElementById('result-content').innerHTML =
+    '<div class="agent-workflow">' +
+      '<div class="agent-head"><div><span class="agent-kicker">AGENT WORKFLOW</span><h3>小说转剧本任务</h3></div><span id="agent-status" class="badge">queued</span></div>' +
+      '<div class="agent-progress"><div id="agent-progress-fill"></div></div>' +
+      '<div class="agent-meta"><span id="agent-progress-text">0%</span><span id="agent-job-id">等待任务 ID</span></div>' +
+      '<div id="agent-plan" class="agent-plan"></div>' +
+      '<div id="agent-steps" class="agent-steps"></div>' +
+      '<div class="agent-actions"><button class="btn-outline" onclick="approveAgentJob()">确认继续</button><input id="agent-revise-input" placeholder="输入修订意见，例如：强化主角冲突"><button class="btn-accent" onclick="reviseAgentJob()">提交修订</button></div>' +
+      '<div id="agent-log" class="agent-log"></div>' +
+    '</div>';
+}
+
+let activeAgentJobId = null;
+
+function renderAgentPlan(plan) {
+  const box = document.getElementById('agent-plan');
+  if (!box || !plan) return;
+  const steps = (plan.steps || []).map(step =>
+    '<div class="agent-plan-step" data-plan-step="'+esc(step.id)+'"><span>'+esc(step.id)+'</span><b>'+esc(step.title)+'</b><small>'+esc(step.description || '')+'</small></div>'
+  ).join('');
+  box.innerHTML =
+    '<div class="agent-plan-head"><b>'+esc(plan.goal || 'Agent 执行计划')+'</b><small>'+esc(plan.strategy || '')+'</small></div>' +
+    '<div class="agent-plan-grid">' + steps + '</div>';
+}
+
+function attachAgentStream(jobId) {
+  activeAgentJobId = jobId;
+  document.getElementById('agent-job-id').textContent = 'Job ' + jobId;
+  const source = new EventSource('/api/jobs/' + encodeURIComponent(jobId) + '/events');
+  source.onmessage = event => {
+    const data = JSON.parse(event.data);
+    updateAgentWorkflow(data);
+    if (data.status === 'completed' || data.status === 'failed') {
+      source.close();
+      finishAgentWorkflow(data);
+    }
+  };
+  source.onerror = () => {
+    appendAgentLog('error', '事件流连接中断，正在等待状态接口兜底');
+    source.close();
+    fetch('/api/jobs/' + encodeURIComponent(jobId)).then(r => r.json()).then(finishAgentWorkflow);
+  };
+}
+
+async function approveAgentJob() {
+  if (!activeAgentJobId) return;
+  appendAgentLog('approval', '已发送确认继续');
+  await fetch('/api/jobs/' + encodeURIComponent(activeAgentJobId) + '/approve', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ approved: true })
+  });
+}
+
+async function reviseAgentJob() {
+  if (!activeAgentJobId) return;
+  const input = document.getElementById('agent-revise-input');
+  const instruction = (input && input.value.trim()) || '用户请求修订';
+  appendAgentLog('revision', instruction);
+  await fetch('/api/jobs/' + encodeURIComponent(activeAgentJobId) + '/revise', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ instruction })
+  });
+  if (input) input.value = '';
+}
+
+function updateAgentWorkflow(data) {
+  const status = document.getElementById('agent-status');
+  const fill = document.getElementById('agent-progress-fill');
+  const text = document.getElementById('agent-progress-text');
+  if (status) status.textContent = data.status || data.stage || 'running';
+  if (fill) fill.style.width = (data.progress || 0) + '%';
+  if (text) text.textContent = (data.progress || 0) + '%';
+  if (data.stage) upsertAgentStep(data.stage, data.message || data.event || '处理中', data.progress || 0);
+  if (data.message) appendAgentLog(data.stage || 'running', data.message);
+}
+
+function upsertAgentStep(stage, message, progress) {
+  const wrap = document.getElementById('agent-steps');
+  if (!wrap) return;
+  let item = wrap.querySelector('[data-stage="' + stage + '"]');
+  if (!item) {
+    item = document.createElement('div');
+    item.className = 'agent-step';
+    item.dataset.stage = stage;
+    item.innerHTML = '<span class="agent-dot"></span><div><b></b><small></small></div>';
+    wrap.appendChild(item);
+  }
+  item.querySelector('b').textContent = stage;
+  item.querySelector('small').textContent = message;
+  item.classList.toggle('done', progress >= 100 || stage === 'completed');
+}
+
+function appendAgentLog(stage, message) {
+  const log = document.getElementById('agent-log');
+  if (!log) return;
+  const line = document.createElement('div');
+  line.className = 'agent-log-line';
+  line.innerHTML = '<span>' + esc(stage) + '</span>' + esc(message);
+  log.appendChild(line);
+  log.scrollTop = log.scrollHeight;
+}
+
+function finishAgentWorkflow(job) {
+  if (job.status === 'failed') {
+    appendAgentLog('failed', job.error || '任务失败');
+    const status = document.getElementById('agent-status');
+    if (status) status.textContent = 'failed';
+    return;
+  }
+  if (!job.result) return;
+  const current = document.getElementById('result-content').innerHTML;
+  document.getElementById('result-content').innerHTML = current + '<div class="agent-result">' + renderConvertResult(job.result, job.artifacts || []) + '</div>';
+  if (window.gsap && !prefersReducedMotion) {
+    gsap.fromTo('.agent-result', { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: .5, ease: 'power2.out' });
+  }
+}
+
+function renderConvertResult(d, artifacts) {
   let html = '<div class="stats-row">' +
     stat('角色', d.stats.character_count) + stat('幕数', d.stats.act_count) +
     stat('场次', d.stats.scene_count) + stat('节拍', d.stats.beat_count) + '</div>';
@@ -269,7 +555,6 @@ async function runConvert() {
     html += '</div>';
   }
 
-  // 角色
   if (d.characters.length) {
     html += '<h3>角色表 ('+d.characters.length+')</h3><div class="char-grid">';
     d.characters.forEach(c => {
@@ -278,7 +563,6 @@ async function runConvert() {
     html += '</div>';
   }
 
-  // 校验
   const v = d.validation;
   html += '<h3>校验 <span class="'+(v.is_valid?'pass':'fail')+'">'+v.summary+'</span></h3>';
   (v.errors||[]).forEach(e => { html += '<div class="issue error">[ERROR] '+e.rule+': '+esc(e.message)+' <small>'+e.location+'</small></div>'; });
@@ -288,33 +572,63 @@ async function runConvert() {
     html += '<a class="btn-accent" style="display:inline-block;text-decoration:none;margin-top:16px" href="/api/download?path='+encodeURIComponent(d.yaml_path)+'" download>下载 YAML 剧本</a>';
   }
 
-  showResult(html);
+  if (artifacts && artifacts.length) {
+    html += '<h3>Agent Artifacts</h3><div class="artifact-list">';
+    artifacts.forEach(a => {
+      html += '<div class="artifact-item"><span>'+esc(a.name)+'</span><small>'+Math.ceil((a.size||0)/1024)+' KB</small></div>';
+    });
+    html += '</div>';
+  }
+
+  return html;
 }
 
 // ============================================================
 // 校验
 // ============================================================
+function openValidatePicker() {
+  const input = document.getElementById('validate-file-input');
+  input.value = '';
+  input.click();
+}
+
 async function runValidate() {
   const input = document.getElementById('validate-file-input');
   if (!input.files.length) return;
   switchTab('validate');
   showResultLoading();
 
-  const fd = new FormData(); fd.append('file', input.files[0]);
-  const res = await fetch('/api/validate', { method:'POST', body:fd }); const d = await res.json();
+  const fd = new FormData();
+  fd.append('file', input.files[0]);
 
-  let html = '<div class="result-banner '+((d.errors||[]).length?'banner-fail':'banner-pass')+'">'+d.summary+'</div>';
+  try {
+    const res = await fetch('/api/validate', { method:'POST', body:fd });
+    const d = await res.json();
+    if (d.error) {
+      showResult('<div class="issue error">[ERROR] '+esc(d.error)+'</div>');
+      return;
+    }
 
-  if (d.stats) {
-    html += '<div class="stats-row">' +
-      stat('角色', d.stats.character_count) + stat('场次', d.stats.scene_count) + stat('节拍', d.stats.beat_count) + '</div>';
+    const failed = (d.errors || []).length > 0 || d.is_valid === false;
+    let html = '<div class="result-banner '+(failed?'banner-fail':'banner-pass')+'">'+esc(d.summary || '校验完成')+'</div>';
+
+    if (d.stats) {
+      html += '<div class="stats-row">' +
+        stat('角色', d.stats.character_count) +
+        stat('场次', d.stats.scene_count) +
+        stat('节拍', d.stats.beat_count) +
+        '</div>';
+    }
+    (d.errors||[]).forEach(e => { html += '<div class="issue error">[ERROR] '+esc(e.rule)+': '+esc(e.message)+' <small>'+esc(e.location || '')+'</small></div>'; });
+    (d.warnings||[]).forEach(w => { html += '<div class="issue warn">[WARN] '+esc(w.rule)+': '+esc(w.message)+' <small>'+esc(w.location || '')+'</small></div>'; });
+
+    showResult(html);
+  } catch (err) {
+    showResult('<div class="issue error">[ERROR] 校验请求失败：'+esc(err.message || String(err))+'</div>');
+  } finally {
+    input.value = '';
   }
-  (d.errors||[]).forEach(e => { html += '<div class="issue error">[ERROR] '+e.rule+': '+esc(e.message)+'</div>'; });
-  (d.warnings||[]).forEach(w => { html += '<div class="issue warn">[WARN] '+w.rule+': '+esc(w.message)+'</div>'; });
-
-  showResult(html);
 }
-
 // ============================================================
 // 工具函数
 // ============================================================
@@ -325,6 +639,12 @@ function showResultLoading() {
 }
 function showResult(html) {
   document.getElementById('result-content').innerHTML = html;
+  if (window.gsap && !prefersReducedMotion) {
+    gsap.fromTo('#result-content > *',
+      { opacity: 0, y: 12 },
+      { opacity: 1, y: 0, duration: .45, stagger: .035, ease: 'power2.out' }
+    );
+  }
 }
 function stat(label, value) {
   return '<div class="stat-item"><div class="stat-num">'+(value||0).toLocaleString()+'</div><div class="stat-label">'+label+'</div></div>';
@@ -348,3 +668,4 @@ zone.addEventListener('drop', e => {
 </script>
 </body>
 </html>
+

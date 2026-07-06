@@ -33,5 +33,9 @@ output/
 .coverage
 htmlcov/
 
+# Node / Vue
+node_modules/
+frontend/dist/
+
 # Claude
 .claude/

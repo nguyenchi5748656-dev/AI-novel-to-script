@@ -11,10 +11,11 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from src.parser import split_chapters, clean_text, ChapterSegment, ParseResult
 from src.ai.client import AIClient, AIConfig, count_tokens, split_text_by_tokens
@@ -51,6 +52,7 @@ class ConvertConfig:
 
     # 输出
     output_path: Optional[Path] = None
+    artifact_dir: Optional[Path] = None
 
     # Prompt 路径
     prompts_dir: Path = Path(__file__).parent.parent / "ai" / "prompts"
@@ -67,7 +69,11 @@ class ConversionOrchestrator:
         self.config = config
         self.client = AIClient(config.ai_config)
         self._characters: list[Character] = []
-        self._progress_callback = None
+        self._progress_callback: Optional[Callable[[dict], None]] = None
+
+    def set_progress_callback(self, callback: Callable[[dict], None]) -> None:
+        """Register a progress callback for agent-style job updates."""
+        self._progress_callback = callback
 
     # ============================================================
     # 公共入口
@@ -81,48 +87,98 @@ class ConversionOrchestrator:
         logger.info(f"  模型: {self.config.ai_config.model}")
         logger.info(f"  幕结构: {self.config.act_structure}")
         logger.info("=" * 60)
+        self._emit("started", "Agent job started", 2, "准备转换任务")
+        self._write_artifact("job_config.json", {
+            "novel_title": self.config.novel_title,
+            "novel_author": self.config.novel_author,
+            "provider": self.config.ai_config.provider,
+            "model": self.config.ai_config.model,
+            "act_structure": self.config.act_structure,
+        })
 
         # ---- 阶段 1: 预处理 ----
         logger.info("[1/5] 文本预处理...")
+        self._emit("preprocess", "Preprocessing source text", 8, "清洗文本并识别章节")
         cleaned = clean_text(self.config.novel_text)
         parse_result = split_chapters(cleaned)
         logger.info(f"  检测到 {parse_result.total_chapters} 章")
         for w in parse_result.parse_warnings:
             logger.warning(f"  ⚠ {w}")
+        self._write_artifact("analysis.json", {
+            "char_count": len(self.config.novel_text),
+            "cleaned_char_count": len(cleaned),
+            "total_chapters": parse_result.total_chapters,
+            "detected_format": parse_result.detected_format,
+            "warnings": parse_result.parse_warnings,
+            "segments": [
+                {
+                    "index": seg.index,
+                    "title": seg.title,
+                    "type": seg.section_type,
+                    "char_count": len(seg.content),
+                    "token_estimate": count_tokens(seg.content),
+                }
+                for seg in parse_result.segments
+            ],
+        })
+        self._emit("preprocess", "Preprocessing complete", 18, f"识别到 {parse_result.total_chapters} 个章节/段落")
 
         # ---- 阶段 2: 角色提取 ----
         if not self.config.skip_character_extraction:
             logger.info("[2/5] 角色提取...")
+            self._emit("characters", "Extracting characters", 22, "提取角色与关系")
             self._characters = await self._extract_characters(parse_result)
             logger.info(f"  提取到 {len(self._characters)} 个角色")
+            self._write_artifact("characters.json", [
+                c.model_dump(mode="json", exclude_none=True)
+                for c in self._characters
+            ])
+            self._emit("characters", "Characters extracted", 34, f"提取到 {len(self._characters)} 个角色")
         else:
             self._characters = []
 
         # ---- 阶段 3+4: 逐章场景检测 + 节拍生成 ----
         logger.info("[3/5] 场景检测与节拍生成...")
+        self._emit("generate", "Generating scenes and beats", 38, "逐章生成场景与节拍")
         chapters_data: list[dict] = []
-        for seg in parse_result.segments:
+        processable_segments = [
+            seg for seg in parse_result.segments
+            if seg.section_type in ("chapter", "preamble", "epilogue")
+        ]
+        total_segments = max(len(processable_segments), 1)
+        for idx, seg in enumerate(processable_segments, start=1):
             if seg.section_type not in ("chapter", "preamble", "epilogue"):
                 continue
             logger.info(f"  处理: {seg.title}")
+            progress = 38 + int(idx / total_segments * 34)
+            self._emit("generate", "Processing chapter", progress, f"{idx}/{total_segments}: {seg.title[:40]}")
             chapter_data = await self._process_chapter(seg)
             chapters_data.append(chapter_data)
+            self._write_artifact(f"chapter_{seg.index:03d}.json", chapter_data)
+        self._write_artifact("chapters_raw.json", chapters_data)
 
         # ---- 阶段 5: 组装 ----
         logger.info("[4/5] 组装剧本结构...")
+        self._emit("assemble", "Assembling script", 76, "组装完整剧本结构")
         script = self._assemble_script(parse_result, chapters_data)
+        self._write_artifact("draft_script.json", script.model_dump(mode="json", exclude_none=True))
 
         # ---- 阶段 6: 校验 ----
         logger.info("[5/5] Schema 校验...")
+        self._emit("validate", "Validating script", 88, "运行 Schema 和一致性校验")
         report = validate_script(script)
         logger.info(f"  {report.summary()}")
+        self._write_artifact("validation_report.json", self._report_to_dict(report))
+        self._emit("validate", "Validation complete", 94, report.summary())
 
         # ---- 输出 ----
         if self.config.output_path:
             self._write_yaml(script, self.config.output_path)
             logger.info(f"  剧本已写入: {self.config.output_path}")
+            self._emit("export", "YAML exported", 98, f"输出文件: {self.config.output_path}")
 
         logger.info("转换完成 ✅")
+        self._emit("completed", "Agent job completed", 100, "转换完成")
         return script, report
 
     # ============================================================
@@ -391,6 +447,41 @@ class ConversionOrchestrator:
         logger.warning(f"Prompt 文件缺失: {prompt_path}")
         return ""
 
+    def _emit(self, stage: str, event: str, progress: int, message: str) -> None:
+        if self._progress_callback:
+            self._progress_callback({
+                "stage": stage,
+                "event": event,
+                "progress": max(0, min(100, progress)),
+                "message": message,
+            })
+
+    def _write_artifact(self, filename: str, data) -> None:
+        if not self.config.artifact_dir:
+            return
+        self.config.artifact_dir.mkdir(parents=True, exist_ok=True)
+        path = self.config.artifact_dir / filename
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+
+    @staticmethod
+    def _report_to_dict(report: ValidationReport) -> dict:
+        return {
+            "is_valid": report.is_valid,
+            "summary": report.summary(),
+            "error_count": len(report.errors),
+            "warning_count": len(report.warnings),
+            "issues": [
+                {
+                    "rule": issue.rule_id,
+                    "severity": issue.severity.value,
+                    "message": issue.message,
+                    "location": issue.location,
+                }
+                for issue in report.issues
+            ],
+        }
+
     def _build_chapter_message(self, seg: ChapterSegment) -> str:
         """构建发送给 AI 的章节处理消息。"""
         char_list = "\n".join(
@@ -447,5 +538,3 @@ def _strip_empty(obj):
     elif isinstance(obj, list):
         return [_strip_empty(v) for v in obj if v is not None and v != "" and v != []]
     return obj
-
-
